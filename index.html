@@ -1,22 +1,42 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <title>Textarea Live Tooltip Preview</title>
+    <meta charset="UTF-8">
+    <title>Textarea with Live Preview Tooltip</title>
     <style>
-        body { font-family: sans-serif; padding: 2rem; }
+        body {
+            font-family: sans-serif;
+            padding: 2rem;
+        }
+
         textarea {
-            width: 600px; height: 150px; font-size: 14px; padding: 8px; font-family: sans-serif;
+            width: 600px;
+            height: 150px;
+            font-size: 14px;
+            padding: 8px;
+            font-family: sans-serif;
         }
+
         .tooltip {
-            position: absolute; top: 0; left: 0;
-            background: #111; color: #fff; padding: 8px 10px; border-radius: 6px;
-            font-family: monospace; font-size: 14px; line-height: 1.3;
-            white-space: pre-wrap; word-wrap: break-word; /* long single words will break visually */
+            position: relative;
+            margin-top: 10px;
+            background: #111;
+            color: #fff;
+            padding: 8px 10px;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 14px;
+            line-height: 1.3;
+            white-space: pre-wrap;
+            word-wrap: break-word;
             max-width: calc(94ch + 1rem);
-            display: none; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            display: none;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
         }
-        .tooltip.visible { display: block; }
+
+        .tooltip.visible {
+            display: block;
+        }
     </style>
 </head>
 <body>
@@ -25,101 +45,81 @@
 <div id="tooltip" class="tooltip"></div>
 
 <script>
-    const textarea = document.getElementById('inputArea');
-    const tooltip  = document.getElementById('tooltip');
-    const MAX_LEN  = 94;
+    const textarea = document.getElementById("inputArea");
+    const tooltip = document.getElementById("tooltip");
+    const MAX_LEN = 94;
     const MAX_LINES = 6;
 
-    textarea.addEventListener('beforeinput', limitInput, { passive: false });
-    textarea.addEventListener('input', updateTooltip);
-    textarea.addEventListener('mousemove', positionTooltip);
-    textarea.addEventListener('focus', () => tooltip.classList.add('visible'));
-    textarea.addEventListener('blur',  () => tooltip.classList.remove('visible'));
+    textarea.addEventListener("beforeinput", limitInput, { passive: false });
+    textarea.addEventListener("input", updateTooltip);
+    textarea.addEventListener("focus", () => tooltip.classList.add("visible"));
+    textarea.addEventListener("blur", () => tooltip.classList.remove("visible"));
 
-    function wrapTextPreserveNewlines(text, maxLen, maxLines) {
+    // --- Core wrapping ---
+    function wrapText(text, maxLen, maxLines) {
         const lines = [];
-        const paras = text.split(/\r?\n/); // preserve manual newlines
+        const paras = text.split(/\r?\n/);
 
         for (const para of paras) {
             if (lines.length >= maxLines) break;
 
-            if (para.length === 0) {
-                // Manual blank line
-                lines.push('');
+            if (para === "") {
+                lines.push("");
                 continue;
             }
 
-            const words = para.split(/\s+/).filter(Boolean);
-            let current = '';
+            // Tokenize into words + spaces
+            const tokens = para.match(/\S+\s*|\s+/g) || [];
+            let current = "";
 
-            for (const w of words) {
-                // If adding this word fits in the current line
-                if (current.length === 0) {
-                    if (w.length <= maxLen) {
-                        current = w;
-                    } else {
-                        // very long single word: place on its own line (may exceed maxLen; CSS will visually break)
-                        lines.push(w);
-                        if (lines.length >= maxLines) break;
-                        current = '';
-                    }
-                } else if (current.length + 1 + w.length <= maxLen) {
-                    current += ' ' + w;
+            for (const token of tokens) {
+                if (current.length + token.length <= maxLen) {
+                    current += token;
                 } else {
-                    // push current and start new line with this word
                     lines.push(current);
-                    if (lines.length >= maxLines) { current = ''; break; }
-
-                    if (w.length <= maxLen) {
-                        current = w;
-                    } else {
-                        lines.push(w);
-                        if (lines.length >= maxLines) { current = ''; break; }
-                        current = '';
-                    }
+                    if (lines.length >= maxLines) { current = ""; break; }
+                    current = token.trimStart();
                 }
             }
 
             if (lines.length >= maxLines) break;
-            if (current !== '') lines.push(current);
+            if (current !== "") lines.push(current);
         }
 
         return lines.slice(0, maxLines);
     }
 
+    // --- Update tooltip ---
     function updateTooltip() {
-        const text  = textarea.value;
-        const lines = wrapTextPreserveNewlines(text, MAX_LEN, MAX_LINES);
-        tooltip.textContent = lines.join('\n');
-        tooltip.classList.add('visible');
+        const text = textarea.value;
+        const lines = wrapText(text, MAX_LEN, MAX_LINES);
+        tooltip.textContent = lines.join("\n");
     }
 
-    function isAtHardLimit(text) {
-        const lines = wrapTextPreserveNewlines(text, MAX_LEN, MAX_LINES);
-        return lines.length === MAX_LINES && lines[MAX_LINES - 1].length >= MAX_LEN;
-    }
-
+    // --- Input limiting ---
     function limitInput(e) {
-        // Always allow deletions/undo and manual newlines
-        const t = e.inputType || '';
-        const isDeletion = t.startsWith('delete') || t === 'historyUndo';
-        const isLineBreak = t === 'insertLineBreak' || t === 'insertParagraph';
+        const t = e.inputType || "";
+        const isDeletion = t.startsWith("delete") || t === "historyUndo";
+        const isLineBreak = t === "insertLineBreak" || t === "insertParagraph";
 
-        if (isDeletion || isLineBreak) return; // allow
+        if (isDeletion) return; // always allow delete
 
-        if (isAtHardLimit(textarea.value) && t.startsWith('insert')) {
-            // Block printable insertions and pastes when 6th line is already full
+        const currentText = textarea.value;
+        const lines = wrapText(currentText, MAX_LEN, MAX_LINES);
+
+        // If trying to add a newline when already at max lines, block it
+        if (isLineBreak && lines.length >= MAX_LINES) {
+            e.preventDefault();
+            return;
+        }
+
+        // If already at max lines and last line is full, block more typing
+        if (lines.length === MAX_LINES && lines[MAX_LINES - 1].length >= MAX_LEN) {
             e.preventDefault();
         }
     }
 
-    function positionTooltip(e) {
-        const offsetX = 20, offsetY = 20;
-        tooltip.style.left = e.pageX + offsetX + 'px';
-        tooltip.style.top  = e.pageY + offsetY + 'px';
-    }
-
-    // Initial render
+    // Initial
     updateTooltip();
 </script>
 </body>
