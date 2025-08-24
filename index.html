@@ -2,13 +2,12 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Textarea with Live Preview Tooltip</title>
+    <title>Textarea Live Tooltip</title>
     <style>
         body {
             font-family: sans-serif;
             padding: 2rem;
         }
-
         textarea {
             width: 600px;
             height: 150px;
@@ -16,10 +15,8 @@
             padding: 8px;
             font-family: sans-serif;
         }
-
         .tooltip {
-            position: relative;
-            margin-top: 10px;
+            margin-top: 8px;
             background: #111;
             color: #fff;
             padding: 8px 10px;
@@ -29,11 +26,19 @@
             line-height: 1.3;
             white-space: pre-wrap;
             word-wrap: break-word;
+            word-break: keep-all;
             max-width: calc(94ch + 1rem);
             display: none;
             box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            overflow-wrap: break-word;
         }
 
+        /* Style for the debug info */
+        #debug-info {
+            font-family: sans-serif;
+            margin-top: 8px;
+            color: #666;
+        }
         .tooltip.visible {
             display: block;
         }
@@ -43,41 +48,55 @@
 <h3>Textarea with Live Tooltip Preview</h3>
 <textarea id="inputArea" placeholder="Type here..."></textarea>
 <div id="tooltip" class="tooltip"></div>
+<div id="debug-info" style="margin-top: 10px; font-size: 12px; color: #666;"></div>
 
 <script>
     const textarea = document.getElementById("inputArea");
-    const tooltip = document.getElementById("tooltip");
-    const MAX_LEN = 94;
+    const tooltip  = document.getElementById("tooltip");
+    const MAX_LEN  = 94;
     const MAX_LINES = 6;
 
-    textarea.addEventListener("beforeinput", limitInput, { passive: false });
-    textarea.addEventListener("input", updateTooltip);
     textarea.addEventListener("focus", () => tooltip.classList.add("visible"));
     textarea.addEventListener("blur", () => tooltip.classList.remove("visible"));
+    textarea.addEventListener("beforeinput", limitInput, { passive: false });
+    textarea.addEventListener("input", updateTooltip);
+    textarea.addEventListener("click", updateTooltip);
+    textarea.addEventListener("keyup", function(e) {
+        // Only update on arrow keys, home, end
+        if (e.key.includes("Arrow") || e.key === "Home" || e.key === "End") {
+            updateTooltip();
+        }
+    });
 
-    // --- Core wrapping ---
+    // Wrap text preserving manual newlines, whole words, max lines
     function wrapText(text, maxLen, maxLines) {
         const lines = [];
         const paras = text.split(/\r?\n/);
 
         for (const para of paras) {
             if (lines.length >= maxLines) break;
+            if (para === "") { lines.push(""); continue; }
 
-            if (para === "") {
-                lines.push("");
-                continue;
-            }
-
-            // Tokenize into words + spaces
             const tokens = para.match(/\S+\s*|\s+/g) || [];
             let current = "";
 
             for (const token of tokens) {
+                // If token is just whitespace and we're at the start of a line, preserve it
+                if (token.trim() === "" && current === "") {
+                    current = token;
+                    continue;
+                }
+
+                // If adding token doesn't exceed max length, add it
                 if (current.length + token.length <= maxLen) {
                     current += token;
                 } else {
+                    // Push current line and start a new one
                     lines.push(current);
-                    if (lines.length >= maxLines) { current = ""; break; }
+                    if (lines.length >= maxLines) break;
+
+                    // Start new line with trimmed token to avoid leading spaces
+                    // after word wrapping (but preserve the token's internal spaces)
                     current = token.trimStart();
                 }
             }
@@ -89,37 +108,146 @@
         return lines.slice(0, maxLines);
     }
 
-    // --- Update tooltip ---
-    function updateTooltip() {
-        const text = textarea.value;
-        const lines = wrapText(text, MAX_LEN, MAX_LINES);
-        tooltip.textContent = lines.join("\n");
+    // Determine cursor line
+    function getCursorLine(text, cursorPos) {
+        return text.slice(0, cursorPos).split("\n").length - 1;
     }
 
-    // --- Input limiting ---
+    // Determine cursor column
+    function getCursorColumn(text, cursorPos) {
+        const textBeforeCursor = text.slice(0, cursorPos);
+        const lastNewline = textBeforeCursor.lastIndexOf("\n");
+
+        if (lastNewline === -1) {
+            return cursorPos;
+        } else {
+            return cursorPos - lastNewline - 1;
+        }
+    }
+
+    function updateTooltip() {
+        const cursorPos = textarea.selectionStart;
+        const value = textarea.value;
+        const lines = wrapText(value, MAX_LEN, MAX_LINES);
+        tooltip.textContent = lines.join("\n");
+
+        // Update debug info
+        const cursorLine = getCursorLine(value, cursorPos) + 1; // 1-based for display
+        const cursorCol = getCursorColumn(value, cursorPos) + 1; // 1-based for display
+        const wrappedLines = wrapText(value, MAX_LEN, Infinity);
+        const totalWrappedLines = wrappedLines.length;
+
+        // Get wrapped line where cursor is located
+        let wrappedLineIndex = 0;
+        let charsProcessed = 0;
+        let currentRawLine = 0;
+
+        for (let i = 0; i < wrappedLines.length; i++) {
+            // If we're still on a line before the cursor's line
+            if (currentRawLine < cursorLine - 1) {
+                // Count how many raw lines this wrapped line spans
+                const newlinesInWrappedLine = (wrappedLines[i].match(/\n/g) || []).length;
+                currentRawLine += newlinesInWrappedLine > 0 ? newlinesInWrappedLine : 1;
+                continue;
+            }
+
+            // We're on the cursor's raw line, now find which wrapped line it belongs to
+            const lineLength = wrappedLines[i].length;
+            charsProcessed += lineLength;
+
+            if (charsProcessed >= cursorCol) {
+                wrappedLineIndex = i + 1; // 1-based for display
+                break;
+            }
+        }
+
+        if (wrappedLineIndex === 0) {
+            wrappedLineIndex = totalWrappedLines > 0 ? totalWrappedLines : 1;
+        }
+
+        document.getElementById("debug-info").textContent = 
+            `Line ${wrappedLineIndex}/${Math.min(totalWrappedLines, MAX_LINES)}, ` + 
+            `Col ${cursorCol}/${MAX_LEN} (Raw Line: ${cursorLine})`;
+    }
+
     function limitInput(e) {
         const t = e.inputType || "";
-        const isDeletion = t.startsWith("delete") || t === "historyUndo";
+        const isDelete = t.startsWith("delete") || t === "historyUndo";
         const isLineBreak = t === "insertLineBreak" || t === "insertParagraph";
+        const isInsertText = t === "insertText" || t === "insertFromPaste";
 
-        if (isDeletion) return; // always allow delete
+        // Always allow deletions
+        if (isDelete) return;
 
-        const currentText = textarea.value;
-        const lines = wrapText(currentText, MAX_LEN, MAX_LINES);
+        const value = textarea.value;
+        const cursorPos = textarea.selectionStart;
+        const selectionLength = textarea.selectionEnd - textarea.selectionStart;
+        const hasSelection = selectionLength > 0;
 
-        // If trying to add a newline when already at max lines, block it
-        if (isLineBreak && lines.length >= MAX_LINES) {
-            e.preventDefault();
-            return;
+        // If text is selected, we can replace it (simulates delete + insert)
+        if (hasSelection) return;
+
+        // Split value into lines up to cursor position
+        const linesBeforeCursor = value.slice(0, cursorPos).split("\n");
+        const currentLineIndex = linesBeforeCursor.length - 1;
+        const currentLineText = linesBeforeCursor[currentLineIndex];
+
+        // Get the text after cursor on the current line
+        const allLines = value.split("\n");
+        const currentFullLine = allLines[currentLineIndex];
+        const textAfterCursor = currentFullLine.substring(currentLineText.length);
+
+        // Simulate the value after the change
+        let simulatedValue = value;
+
+        if (isLineBreak) {
+            // Simulate inserting a newline
+            simulatedValue = 
+                value.slice(0, cursorPos) + "\n" + value.slice(cursorPos);
+        } else if (isInsertText && e.data) {
+            // Simulate inserting the text
+            simulatedValue = 
+                value.slice(0, cursorPos) + e.data + value.slice(cursorPos);
         }
 
-        // If already at max lines and last line is full, block more typing
-        if (lines.length === MAX_LINES && lines[MAX_LINES - 1].length >= MAX_LEN) {
-            e.preventDefault();
+        // Check the wrapped lines with the simulated text
+        const wrappedCurrentLines = wrapText(value, MAX_LEN, Infinity);
+        const wrappedSimulatedLines = wrapText(simulatedValue, MAX_LEN, Infinity);
+
+        // Block Enter if it would exceed max lines
+        if (isLineBreak) {
+            if (wrappedSimulatedLines.length > MAX_LINES) {
+                e.preventDefault();
+                return;
+            }
+        }
+
+        // Block typing if:
+        // 1. Current line is at max length (94 chars) and we're not at the end of a word
+        // 2. Adding would push a word to a new line that exceeds our 6-line limit
+        if (isInsertText && e.data) {
+            // If current line has reached max length
+            if (currentLineText.length >= MAX_LEN) {
+                e.preventDefault();
+                return;
+            }
+
+            // If adding text would create too many lines
+            if (wrappedSimulatedLines.length > MAX_LINES) {
+                e.preventDefault();
+                return;
+            }
+
+            // If adding text would push the last line over character limit
+            if (wrappedSimulatedLines.length === MAX_LINES && 
+                wrappedSimulatedLines[MAX_LINES - 1].length > MAX_LEN) {
+                e.preventDefault();
+                return;
+            }
         }
     }
 
-    // Initial
+    // Initialize the tooltip and debug info
     updateTooltip();
 </script>
 </body>
