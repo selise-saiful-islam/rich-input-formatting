@@ -27,10 +27,13 @@
             white-space: pre-wrap;
             word-wrap: break-word;
             word-break: keep-all;
+            overflow-wrap: break-word;
             max-width: calc(94ch + 1rem);
+            width: calc(94ch + 1rem); /* Fixed width to ensure wrapping */
             display: none;
             box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-            overflow-wrap: break-word;
+            /* Make line breaks more visible for debugging */
+            border-left: 2px solid #444;
         }
 
         /* Style for the debug info */
@@ -49,6 +52,10 @@
 <textarea id="inputArea" placeholder="Type here..."></textarea>
 <div id="tooltip" class="tooltip"></div>
 <div id="debug-info" style="margin-top: 10px; font-size: 12px; color: #666;"></div>
+<div style="margin-top: 10px;">
+    <button id="test-button">Generate Test Text</button>
+    <span id="char-count" style="margin-left: 10px; font-size: 12px;"></span>
+</div>
 
 <script>
     const textarea = document.getElementById("inputArea");
@@ -70,42 +77,57 @@
 
     // Wrap text preserving manual newlines, whole words, max lines
     function wrapText(text, maxLen, maxLines) {
-        const lines = [];
-        const paras = text.split(/\r?\n/);
+        const result = [];
+        // Split text by newlines to preserve manual line breaks
+        const paragraphs = text.split(/\r?\n/);
 
-        for (const para of paras) {
-            if (lines.length >= maxLines) break;
-            if (para === "") { lines.push(""); continue; }
+        for (let i = 0; i < paragraphs.length && result.length < maxLines; i++) {
+            const paragraph = paragraphs[i];
 
-            const tokens = para.match(/\S+\s*|\s+/g) || [];
-            let current = "";
+            // If paragraph is empty, add an empty line and continue
+            if (paragraph === '') {
+                result.push('');
+                continue;
+            }
 
-            for (const token of tokens) {
-                // If token is just whitespace and we're at the start of a line, preserve it
-                if (token.trim() === "" && current === "") {
-                    current = token;
-                    continue;
-                }
+            // Split paragraph into words
+            const words = paragraph.match(/[^\s]+|\s+/g) || [];
+            let currentLine = '';
 
-                // If adding token doesn't exceed max length, add it
-                if (current.length + token.length <= maxLen) {
-                    current += token;
-                } else {
-                    // Push current line and start a new one
-                    lines.push(current);
-                    if (lines.length >= maxLines) break;
+            for (let j = 0; j < words.length; j++) {
+                const word = words[j];
 
-                    // Start new line with trimmed token to avoid leading spaces
-                    // after word wrapping (but preserve the token's internal spaces)
-                    current = token.trimStart();
+                // If the word fits on the current line, add it
+                if (currentLine.length + word.length <= maxLen) {
+                    currentLine += word;
+                } 
+                // Otherwise, start a new line
+                else {
+                    // If current line only has spaces, don't add it
+                    if (currentLine.trim()) {
+                        result.push(currentLine);
+
+                        // Stop if we've reached the maximum number of lines
+                        if (result.length >= maxLines) break;
+                    }
+
+                    // Start a new line with the current word, trimming leading spaces
+                    // if it's the beginning of a wrapped line (not a manual newline)
+                    if (word.trim()) {
+                        currentLine = word.trimStart();
+                    } else {
+                        currentLine = '';
+                    }
                 }
             }
 
-            if (lines.length >= maxLines) break;
-            if (current !== "") lines.push(current);
+            // Add the last line if it's not empty
+            if (currentLine && result.length < maxLines) {
+                result.push(currentLine);
+            }
         }
 
-        return lines.slice(0, maxLines);
+        return result;
     }
 
     // Determine cursor line
@@ -131,43 +153,28 @@
         const lines = wrapText(value, MAX_LEN, MAX_LINES);
         tooltip.textContent = lines.join("\n");
 
-        // Update debug info
+        // Get raw line and column position
         const cursorLine = getCursorLine(value, cursorPos) + 1; // 1-based for display
         const cursorCol = getCursorColumn(value, cursorPos) + 1; // 1-based for display
+
+        // Get all wrapped lines, including those beyond our display limit
         const wrappedLines = wrapText(value, MAX_LEN, Infinity);
         const totalWrappedLines = wrappedLines.length;
 
-        // Get wrapped line where cursor is located
-        let wrappedLineIndex = 0;
-        let charsProcessed = 0;
-        let currentRawLine = 0;
+        // Get current line content for debugging
+        const allLines = value.split("\n");
+        const currentLineContent = allLines[cursorLine - 1] || "";
 
-        for (let i = 0; i < wrappedLines.length; i++) {
-            // If we're still on a line before the cursor's line
-            if (currentRawLine < cursorLine - 1) {
-                // Count how many raw lines this wrapped line spans
-                const newlinesInWrappedLine = (wrappedLines[i].match(/\n/g) || []).length;
-                currentRawLine += newlinesInWrappedLine > 0 ? newlinesInWrappedLine : 1;
-                continue;
-            }
+        // Create a more informative debug message
+        let debugInfo = `Raw Line ${cursorLine}, Col ${cursorCol} | `;
+        debugInfo += `Wrapped Lines: ${totalWrappedLines}/${MAX_LINES} | `;
+        debugInfo += `Current Line Length: ${currentLineContent.length}/${MAX_LEN}`;
 
-            // We're on the cursor's raw line, now find which wrapped line it belongs to
-            const lineLength = wrappedLines[i].length;
-            charsProcessed += lineLength;
+        // Show the debug info
+        document.getElementById("debug-info").textContent = debugInfo;
 
-            if (charsProcessed >= cursorCol) {
-                wrappedLineIndex = i + 1; // 1-based for display
-                break;
-            }
-        }
-
-        if (wrappedLineIndex === 0) {
-            wrappedLineIndex = totalWrappedLines > 0 ? totalWrappedLines : 1;
-        }
-
-        document.getElementById("debug-info").textContent = 
-            `Line ${wrappedLineIndex}/${Math.min(totalWrappedLines, MAX_LINES)}, ` + 
-            `Col ${cursorCol}/${MAX_LEN} (Raw Line: ${cursorLine})`;
+        // For diagnostic purposes, log the wrapped lines to console
+        console.log("Wrapped lines:", wrappedLines);
     }
 
     function limitInput(e) {
@@ -187,16 +194,6 @@
         // If text is selected, we can replace it (simulates delete + insert)
         if (hasSelection) return;
 
-        // Split value into lines up to cursor position
-        const linesBeforeCursor = value.slice(0, cursorPos).split("\n");
-        const currentLineIndex = linesBeforeCursor.length - 1;
-        const currentLineText = linesBeforeCursor[currentLineIndex];
-
-        // Get the text after cursor on the current line
-        const allLines = value.split("\n");
-        const currentFullLine = allLines[currentLineIndex];
-        const textAfterCursor = currentFullLine.substring(currentLineText.length);
-
         // Simulate the value after the change
         let simulatedValue = value;
 
@@ -210,8 +207,7 @@
                 value.slice(0, cursorPos) + e.data + value.slice(cursorPos);
         }
 
-        // Check the wrapped lines with the simulated text
-        const wrappedCurrentLines = wrapText(value, MAX_LEN, Infinity);
+        // Check the wrapped lines
         const wrappedSimulatedLines = wrapText(simulatedValue, MAX_LEN, Infinity);
 
         // Block Enter if it would exceed max lines
@@ -222,25 +218,10 @@
             }
         }
 
-        // Block typing if:
-        // 1. Current line is at max length (94 chars) and we're not at the end of a word
-        // 2. Adding would push a word to a new line that exceeds our 6-line limit
+        // For inserting text
         if (isInsertText && e.data) {
-            // If current line has reached max length
-            if (currentLineText.length >= MAX_LEN) {
-                e.preventDefault();
-                return;
-            }
-
-            // If adding text would create too many lines
+            // If adding text would create too many lines, block it
             if (wrappedSimulatedLines.length > MAX_LINES) {
-                e.preventDefault();
-                return;
-            }
-
-            // If adding text would push the last line over character limit
-            if (wrappedSimulatedLines.length === MAX_LINES && 
-                wrappedSimulatedLines[MAX_LINES - 1].length > MAX_LEN) {
                 e.preventDefault();
                 return;
             }
@@ -249,6 +230,27 @@
 
     // Initialize the tooltip and debug info
     updateTooltip();
+
+    // Add test button functionality to generate text with exact character count
+    document.getElementById("test-button").addEventListener("click", function() {
+        // Generate a line with exactly 94 characters
+        const testLine = "A".repeat(94);
+
+        // Create test text with multiple lines to test wrapping
+        let testText = testLine + "\n";
+        testText += "Word ".repeat(20) + "\n"; // Line with words that should wrap
+        testText += "ThisIsALongWordThatShouldWrap ".repeat(5); // Line with long words
+
+        // Set the textarea value
+        textarea.value = testText;
+
+        // Update the tooltip
+        updateTooltip();
+
+        // Display character count of first line
+        document.getElementById("char-count").textContent = 
+            `First line has exactly ${testLine.length} characters`;
+    });
 </script>
 </body>
 </html>
