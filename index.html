@@ -50,24 +50,49 @@
     const textarea = document.getElementById('inputArea');
     const tooltip = document.getElementById('tooltip');
 
+    textarea.addEventListener('beforeinput', limitInput);
     textarea.addEventListener('input', updateTooltip);
     textarea.addEventListener('mousemove', positionTooltip);
+
+    function wrapTextByWords(text, maxLen, maxLines) {
+        const words = text.split(/\s+/);
+        const lines = [];
+        let currentLine = "";
+
+        for (let w of words) {
+            if (currentLine.length + w.length + (currentLine ? 1 : 0) <= maxLen) {
+                currentLine += (currentLine ? " " : "") + w;
+            } else {
+                lines.push(currentLine);
+                currentLine = w;
+                if (lines.length >= maxLines) break;
+            }
+        }
+        if (lines.length < maxLines && currentLine) {
+            lines.push(currentLine);
+        }
+        return lines;
+    }
 
     function updateTooltip() {
         let text = textarea.value;
 
-        // wrap lines at 94 characters
-        const wrapped = text.match(/.{1,94}/g) || [];
+        const lines = wrapTextByWords(text, 94, 6);
+        tooltip.textContent = lines.join("\n");
+        tooltip.classList.add("visible");
+    }
 
-        // keep only 6 lines
-        const limited = wrapped.slice(0, 6).join('\n');
+    function limitInput(e) {
+        const text = textarea.value;
+        const lines = wrapTextByWords(text, 94, 6);
 
-        tooltip.textContent = limited;
-        tooltip.classList.add('visible');
+        // if already 6 lines and last line is full, block further input
+        if (lines.length === 6 && lines[5].length >= 94 && e.inputType.startsWith("insert")) {
+            e.preventDefault();
+        }
     }
 
     function positionTooltip(e) {
-        // place tooltip slightly below cursor
         const offsetX = 20;
         const offsetY = 20;
         tooltip.style.left = e.pageX + offsetX + 'px';
