@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Textarea Live Tooltip Preview</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            padding: 2rem;
+        }
+
+        textarea {
+            width: 600px;
+            height: 150px;
+            font-size: 14px;
+            padding: 8px;
+            font-family: sans-serif;
+        }
+
+        .tooltip {
+            position: absolute;
+            top: 0;
+            left: 0;
+            background: #111;
+            color: #fff;
+            padding: 8px 10px;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 14px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            max-width: calc(94ch + 1rem); /* 94 chars wide max */
+            display: none;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            line-height: 1.3;
+        }
+
+        .tooltip.visible {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+<h3>Textarea with Live Tooltip Preview</h3>
+<textarea id="inputArea" placeholder="Type here..."></textarea>
+<div id="tooltip" class="tooltip"></div>
+
+<script>
+    const textarea = document.getElementById('inputArea');
+    const tooltip = document.getElementById('tooltip');
+
+    textarea.addEventListener('input', updateTooltip);
+    textarea.addEventListener('mousemove', positionTooltip);
+
+    function updateTooltip() {
+        let text = textarea.value;
+
+        // wrap lines at 94 characters
+        const wrapped = text.match(/.{1,94}/g) || [];
+
+        // keep only 6 lines
+        const limited = wrapped.slice(0, 6).join('\n');
+
+        tooltip.textContent = limited;
+        tooltip.classList.add('visible');
+    }
+
+    function positionTooltip(e) {
+        // place tooltip slightly below cursor
+        const offsetX = 20;
+        const offsetY = 20;
+        tooltip.style.left = e.pageX + offsetX + 'px';
+        tooltip.style.top = e.pageY + offsetY + 'px';
+    }
+</script>
+
+</body>
+</html>
